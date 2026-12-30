@@ -67,6 +67,11 @@ extern bool g_deviceLock;
 bool initialize(AuroraBackend backend, bool allowCpu);
 void shutdown();
 void release_surface() noexcept;
+// False once Android has taken away the native window g_surface was made for:
+// configuring or presenting it then fails with VK_ERROR_SURFACE_LOST_KHR, which
+// Dawn turns into a lost device. Ask under a window::SurfaceLock before using
+// g_surface; refresh_surface makes a new one.
+bool surface_current() noexcept;
 bool refresh_surface(bool recreate = true);
 void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight, bool force = false);
 // The window's newest size (window::follow_window_size, the thread that polls

@@ -71,6 +71,8 @@ bool g_textureComponentSwizzleSupported = false;
 bool g_dualSourceBlendingSupported = false;
 bool g_deviceLock = false;
 static std::atomic_bool g_initialized = false;
+// window::surface_generation() when g_surface was made.
+static uint32_t g_surfaceGeneration = 0;
 
 namespace {
 
@@ -746,6 +748,7 @@ static bool create_surface() {
     return false;
   }
   window::SurfaceLock surfaceLock;
+  const uint32_t generation = window::surface_generation();
   const auto chainedDescriptor = utils::SetupWindowAndGetSurfaceDescriptor(window);
   if (!chainedDescriptor) {
     Log.error("Failed to create surface descriptor for current window");
@@ -761,6 +764,25 @@ static bool create_surface() {
     Log.error("Failed to create surface");
     return false;
   }
+  g_surfaceGeneration = generation;
+  return true;
+}
+
+bool surface_current() noexcept { return g_surfaceGeneration == window::surface_generation(); }
+
+// Configures g_surface as g_graphicsConfig says. False when its native window
+// is gone: the next begin_frame makes a new surface.
+static bool configure_surface() {
+  auto surfaceConfiguration = g_graphicsConfig.surfaceConfiguration;
+  surfaceConfiguration.device = g_device;
+  {
+    window::SurfaceLock surfaceLock;
+    if (!surface_current()) {
+      return false;
+    }
+    g_surface.Configure(&surfaceConfiguration);
+  }
+  g_surfaceConfigures.fetch_add(1, std::memory_order_relaxed);
   return true;
 }
 
@@ -1160,13 +1182,7 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t 
   if (force || surfaceChanged) {
     g_graphicsConfig.surfaceConfiguration.width = nativeWidth;
     g_graphicsConfig.surfaceConfiguration.height = nativeHeight;
-    auto surfaceConfiguration = g_graphicsConfig.surfaceConfiguration;
-    surfaceConfiguration.device = g_device;
-    {
-      window::SurfaceLock surfaceLock;
-      g_surface.Configure(&surfaceConfiguration);
-    }
-    g_surfaceConfigures.fetch_add(1, std::memory_order_relaxed);
+    configure_surface();
   }
   g_frameBuffer = create_render_texture(width, height, true);
   g_frameBufferResolved = create_render_texture(width, height, false);
@@ -1189,14 +1205,7 @@ bool follow_surface_size() noexcept {
   }
   config.width = nativeWidth;
   config.height = nativeHeight;
-  auto surfaceConfiguration = config;
-  surfaceConfiguration.device = g_device;
-  {
-    window::SurfaceLock surfaceLock;
-    g_surface.Configure(&surfaceConfiguration);
-  }
-  g_surfaceConfigures.fetch_add(1, std::memory_order_relaxed);
-  return true;
+  return configure_surface();
 }
 
 bool refresh_surface(bool recreate) {
@@ -1204,15 +1213,17 @@ bool refresh_surface(bool recreate) {
   if (!g_instance || !g_device) {
     return false;
   }
-  if (!window::is_presentable()) {
-    {
-      window::SurfaceLock surfaceLock;
+  {
+    // Held from the check to the new surface, so that the native window cannot
+    // go in between.
+    window::SurfaceLock surfaceLock;
+    if (!window::is_presentable()) {
       release_surface_locked();
+      return false;
     }
-    return false;
-  }
-  if ((!g_surface || recreate) && !create_surface()) {
-    return false;
+    if ((!g_surface || recreate || !surface_current()) && !create_surface()) {
+      return false;
+    }
   }
   uint32_t width = g_graphicsConfig.surfaceConfiguration.width;
   uint32_t height = g_graphicsConfig.surfaceConfiguration.height;

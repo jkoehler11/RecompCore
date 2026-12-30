@@ -56,6 +56,7 @@ std::atomic_bool g_surfaceReady = false;
 #else
 std::atomic_bool g_surfaceReady = true;
 #endif
+std::atomic_uint32_t g_surfaceGeneration = 0; // surface_generation
 bool g_lastPaused = false;
 bool g_gotFocus = false;
 
@@ -562,7 +563,17 @@ bool is_presentable() noexcept {
 
 bool is_occluded() noexcept { return g_occluded.load(std::memory_order_acquire); }
 
-void set_surface_ready(bool ready) noexcept { g_surfaceReady.store(ready, std::memory_order_release); }
+void set_surface_ready(bool ready) noexcept {
+  // SDLSurface says "not ready" before it takes the activity mutex to let the
+  // native window go: under a SurfaceLock, an unchanged count means the window
+  // is still there.
+  if (!ready) {
+    g_surfaceGeneration.fetch_add(1, std::memory_order_release);
+  }
+  g_surfaceReady.store(ready, std::memory_order_release);
+}
+
+uint32_t surface_generation() noexcept { return g_surfaceGeneration.load(std::memory_order_acquire); }
 
 SurfaceLock::SurfaceLock() noexcept {
 #if defined(SDL_PLATFORM_ANDROID)

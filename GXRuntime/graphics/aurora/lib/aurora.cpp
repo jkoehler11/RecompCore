@@ -249,7 +249,9 @@ bool begin_frame() noexcept {
     if (window::is_paused()) {
       return false;
     }
-    if (!g_surface) {
+    // With the guest held while the app was in the background, no frame came
+    // here to release the surface, and the window has a new one by now (bluewake#714).
+    if (!g_surface || !webgpu::surface_current()) {
       webgpu::refresh_surface(true);
       if (!g_surface) {
         return false;
@@ -386,9 +388,12 @@ void end_frame() noexcept {
     const bool suppressed = g_presentSuppressed.load(std::memory_order_relaxed);
     // Out of sight, no texture is asked for either (window::is_occluded).
     const bool occluded = window::is_occluded();
+    // The surface's window is gone: begin_frame makes a new surface.
+    bool replaced = false;
     {
       window::SurfaceLock surfaceLock;
-      if (!suppressed && !occluded && window::is_presentable() && g_surface) {
+      replaced = !webgpu::surface_current();
+      if (!suppressed && !occluded && !replaced && window::is_presentable() && g_surface) {
         ZoneScopedN("Acquire texture");
         // The window's newest size first (Vulkan, window::follow_window_size):
         // the picture is placed in the surface at its new size.
@@ -528,7 +533,7 @@ void end_frame() noexcept {
       wgpu::ConvertibleStatus status = wgpu::Status::Error;
       {
         window::SurfaceLock surfaceLock;
-        if (window::is_presentable()) {
+        if (window::is_presentable() && webgpu::surface_current()) {
           const auto presentStart = std::chrono::steady_clock::now();
           status = g_surface.Present();
           const auto presentMs = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -553,8 +558,8 @@ void end_frame() noexcept {
         Log.warn("Surface present failed");
         webgpu::release_surface();
       }
-    } else if (g_surface && !suppressed && !occluded) {
-      // With the present suppressed (or the window out of sight) the status is
+    } else if (g_surface && !suppressed && !occluded && !replaced) {
+      // With the present suppressed (or the window out of sight or gone) the status is
       // not the surface's: taking it for Error dropped a working surface, and
       // on Direct3D 12 the swapchain made in its place for the same window
       // failed (E_ACCESSDENIED) and lost the device at the first fast-forwarded

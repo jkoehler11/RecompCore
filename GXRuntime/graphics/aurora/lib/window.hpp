@@ -47,6 +47,10 @@ bool is_presentable() noexcept;
 // out): it gets no drawables, so none is asked for.
 bool is_occluded() noexcept;
 void set_surface_ready(bool ready) noexcept;
+// Android: how many times the system has taken the window's native surface
+// away. A surface made before the last time is dead even once the window is
+// presentable again (webgpu::surface_current). Always 0 elsewhere.
+uint32_t surface_generation() noexcept;
 void set_title(const char* title);
 void set_fullscreen(bool fullscreen);
 bool get_fullscreen();
